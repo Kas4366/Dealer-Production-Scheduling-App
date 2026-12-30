@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { BarChart2, TrendingUp, Users, Calendar, RefreshCw } from 'lucide-react';
+import { BarChart2, TrendingUp, Users, Calendar, RefreshCw, UploadCloud, CheckCircle2, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { syncPendingRecords, getPendingSyncCount, getSheetsConfig } from '../lib/sheetsSync';
 import { useDealers } from '../hooks/useData';
 import { formatDate, getWeekDates, DAY_NAMES, getDayOfWeek } from '../lib/utils';
 
@@ -36,6 +37,16 @@ export default function ReportsView() {
   const [loading, setLoading] = useState(false);
   const [syncingSheets, setSyncingSheets] = useState(false);
   const [syncMsg, setSyncMsg] = useState('');
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
+  const [sheetsConfigured] = useState(() => getSheetsConfig() !== null);
+
+  const refreshPendingCount = async () => {
+    setPendingCount(await getPendingSyncCount());
+  };
+
+  useEffect(() => {
+    refreshPendingCount();
+  }, [weekOffset, dealers]);
 
   const weekDates = getWeekDates(weekOffset);
   const weekLabel = weekDates.length > 0
@@ -112,26 +123,28 @@ export default function ReportsView() {
     setLoading(false);
   };
 
+  const handleSyncAllPending = async () => {
+    setSyncingSheets(true);
+    const result = await syncPendingRecords();
+    setSyncMsg(result.ok
+      ? `Synced to Google Sheets! ${result.count} record${result.count === 1 ? '' : 's'} sent.`
+      : result.message);
+    await refreshPendingCount();
+    setSyncingSheets(false);
+    setTimeout(() => setSyncMsg(''), 5000);
+  };
+
   const handleSyncSheets = async () => {
-    const endpointUrl = localStorage.getItem('sheets_url');
-    const sheetId = localStorage.getItem('sheets_id');
-    if (!endpointUrl || !sheetId) {
-      setSyncMsg('Configure Google Sheets settings first.');
+    const config = getSheetsConfig();
+    if (!config) {
+      setSyncMsg('Google Sheets is not configured. Check Settings.');
       setTimeout(() => setSyncMsg(''), 3000);
       return;
     }
     setSyncingSheets(true);
-    try {
-      const res = await fetch(endpointUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}` },
-        body: JSON.stringify({ sheet_id: sheetId, week_dates: weekDates }),
-      });
-      if (res.ok) setSyncMsg('Synced to Google Sheets!');
-      else setSyncMsg('Sync failed. Check your configuration.');
-    } catch {
-      setSyncMsg('Could not reach sync endpoint.');
-    }
+    const result = await syncPendingRecords();
+    setSyncMsg(result.ok ? 'Synced to Google Sheets!' : result.message);
+    await refreshPendingCount();
     setSyncingSheets(false);
     setTimeout(() => setSyncMsg(''), 4000);
   };
@@ -153,12 +166,20 @@ export default function ReportsView() {
         </div>
         <div className="flex gap-2">
           <button
-            onClick={handleSyncSheets}
+            onClick={handleSyncAllPending}
             disabled={syncingSheets}
             className="flex items-center gap-1.5 px-3 py-2 bg-emerald-600 text-white rounded-xl text-xs font-medium hover:bg-emerald-700 transition-colors disabled:opacity-60"
           >
+            <UploadCloud size={13} className={syncingSheets ? 'animate-pulse' : ''} />
+            Sync All Pending
+          </button>
+          <button
+            onClick={handleSyncSheets}
+            disabled={syncingSheets}
+            className="flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 text-slate-700 rounded-xl text-xs font-medium hover:bg-slate-50 transition-colors disabled:opacity-60"
+          >
             <RefreshCw size={13} className={syncingSheets ? 'animate-spin' : ''} />
-            Sync Sheets
+            Sync This Week
           </button>
         </div>
       </div>
@@ -166,6 +187,32 @@ export default function ReportsView() {
       {syncMsg && (
         <div className={`text-sm px-4 py-3 rounded-xl ${syncMsg.includes('Synced') ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-600'}`}>
           {syncMsg}
+        </div>
+      )}
+
+      {/* Sheet sync health */}
+      {pendingCount !== null && (
+        <div className={`flex items-center gap-2 text-sm px-4 py-3 rounded-xl border ${
+          !sheetsConfigured ? 'bg-red-50 border-red-200 text-red-700'
+          : pendingCount === 0 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+          : 'bg-amber-50 border-amber-200 text-amber-700'
+        }`}>
+          {!sheetsConfigured ? (
+            <>
+              <AlertCircle size={15} />
+              Google Sheets is not set up on this device. Enter your Sheet ID and sync link in Settings — records will stay queued until then.
+            </>
+          ) : pendingCount === 0 ? (
+            <>
+              <CheckCircle2 size={15} />
+              All records are synced to Google Sheets.
+            </>
+          ) : (
+            <>
+              <AlertCircle size={15} />
+              {pendingCount} record{pendingCount === 1 ? '' : 's'} pending — they sync automatically next time you open the app, or use Sync All Pending.
+            </>
+          )}
         </div>
       )}
 

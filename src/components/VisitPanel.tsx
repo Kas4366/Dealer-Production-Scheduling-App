@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Clock, CheckCircle, XCircle, Zap, Save, CloudOff, Cloud, Timer } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { syncPendingRecords } from '../lib/sheetsSync';
 import type { DailyScheduleWithDealer, VisitStatus } from '../lib/database.types';
 import { getDealerColor, formatTime, getCurrentTimeStr, formatFillDuration } from '../lib/utils';
 import TimeInput from './TimeInput';
@@ -12,7 +13,7 @@ interface Props {
   onSaved: () => void;
 }
 
-type SyncState = 'idle' | 'synced' | 'failed';
+type SyncState = 'idle' | 'synced' | 'failed' | 'not_configured';
 
 export default function VisitPanel({ slot, fillSpeed, onClose, onSaved }: Props) {
   const color = getDealerColor(slot.dealer_id);
@@ -74,23 +75,17 @@ export default function VisitPanel({ slot, fillSpeed, onClose, onSaved }: Props)
       savedId = inserted?.id ?? null;
     }
 
-    // Auto-sync only this specific record to Google Sheets
-    const endpointUrl = localStorage.getItem('sheets_url');
-    const sheetId = localStorage.getItem('sheets_id');
-    if (endpointUrl && sheetId && savedId) {
-      try {
-        const res = await fetch(endpointUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({ sheet_id: sheetId, record_ids: [savedId] }),
-        });
-        setSyncState(res.ok ? 'synced' : 'failed');
-      } catch {
-        setSyncState('failed');
+    // Sync this record to Google Sheets, then sweep any earlier failures too
+    if (savedId) {
+      const result = await syncPendingRecords([savedId]);
+      if (result.ok) {
+        setSyncState('synced');
+        syncPendingRecords();
+      } else {
+        setSyncState(result.message.includes('not configured') ? 'not_configured' : 'failed');
       }
+    } else {
+      setSyncState('failed');
     }
 
     setSaving(false);
@@ -314,9 +309,15 @@ export default function VisitPanel({ slot, fillSpeed, onClose, onSaved }: Props)
               </div>
             )}
             {syncState === 'failed' && (
-              <div className="flex items-center justify-center gap-1.5 text-xs text-slate-400">
-                <CloudOff size={13} />
-                Sheets sync pending — use Sync Sheets in Reports
+              <div className="flex items-start justify-center gap-1.5 text-xs text-amber-600 px-2 text-center">
+                <CloudOff size={13} className="shrink-0 mt-0.5" />
+                <span>Record saved, but not yet in Google Sheets. It will sync automatically next time you open the app — no action needed.</span>
+              </div>
+            )}
+            {syncState === 'not_configured' && (
+              <div className="flex items-start justify-center gap-1.5 text-xs text-red-600 px-2 text-center">
+                <CloudOff size={13} className="shrink-0 mt-0.5" />
+                <span>Record saved, but Google Sheets is not set up on this device. Go to Settings and enter your Sheet ID and sync link.</span>
               </div>
             )}
           </div>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Layout, { type Page } from './components/Layout';
 import DailyView from './components/DailyView';
 import WeeklyView from './components/WeeklyView';
@@ -7,10 +7,17 @@ import DealersView from './components/DealersView';
 import SettingsView from './components/SettingsView';
 import ReportsView from './components/ReportsView';
 import { useKeepAlive } from './hooks/useData';
+import { getSheetsConfig, syncPendingRecords } from './lib/sheetsSync';
 
 export default function App() {
   const [page, setPage] = useState<Page>('daily');
   useKeepAlive();
+
+  useEffect(() => {
+    // Self-healing catch-up: send every record that never reached the sheet
+    if (!getSheetsConfig()) return;
+    syncPendingRecords();
+  }, []);
 
   return (
     <Layout page={page} onNavigate={setPage}>

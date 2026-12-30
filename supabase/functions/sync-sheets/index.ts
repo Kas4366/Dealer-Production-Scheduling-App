@@ -46,7 +46,7 @@ Deno.serve(async (req: Request) => {
     } else if (week_dates && week_dates.length > 0) {
       query = query.in("slot_date", week_dates);
     } else {
-      query = query.eq("synced_to_sheets", false);
+      query = query.eq("synced_to_sheets", false).order("slot_date", { ascending: true });
     }
 
     const { data: records, error } = await query;
@@ -107,7 +107,10 @@ Deno.serve(async (req: Request) => {
     }
 
     // Build and append fresh rows
-    const rows = records.map((r: any) => buildRow(r));
+    const rows = records
+      .slice()
+      .sort((a: any, b: any) => (a.slot_date < b.slot_date ? -1 : a.slot_date > b.slot_date ? 1 : 0))
+      .map((r: any) => buildRow(r));
 
     const appendUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheet_id}/values/${encodeURIComponent(SHEET_TAB + "!A:U")}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`;
     const sheetsRes = await fetch(appendUrl, {
